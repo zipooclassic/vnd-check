@@ -1,0 +1,14 @@
+[project]
+name = "vnd-collector"
+version = "1.0.0"
+description = "VND Collector - 형상관리 라이브러리 수집 서비스"
+requires-python = ">=3.12"
+
+[tool.uv]
+# common 모듈 경로를 PYTHONPATH에 추가
+# uv run 시 자동으로 상위 디렉토리를 인식
+
+[tool.uv.sources]
+
+[tool.pytest.ini_options]
+pythonpath = [".", ".."]

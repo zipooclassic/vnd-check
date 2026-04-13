@@ -1,0 +1,25 @@
+[project]
+name = "vnd-chechk"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic==1.14.1",
+    "apscheduler==3.10.4",
+    "bcrypt>=5.0.0",
+    "cryptography==44.0.0",
+    "fastapi==0.115.6",
+    "gitpython==3.1.44",
+    "httpx==0.28.1",
+    "packaging==24.2",
+    "passlib[bcrypt]==1.7.4",
+    "pydantic==2.10.5",
+    "pydantic-settings==2.7.1",
+    "python-dotenv==1.0.1",
+    "python-jose[cryptography]==3.3.0",
+    "python-multipart==0.0.20",
+    "sqlalchemy==2.0.37",
+    "tomli==2.2.1",
+    "uvicorn[standard]==0.34.0",
+]

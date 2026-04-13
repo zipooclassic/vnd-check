@@ -1,0 +1,207 @@
+services:
+  # ============================================================
+  # Service A: 형상관리 라이브러리 수집 서비스
+  # ============================================================
+  vnd-collector:
+    build:
+      context: .
+      dockerfile: service-a-collector/Dockerfile
+    container_name: vnd-collector
+    ports:
+      - "${SERVICE_A_PORT:-8001}:8001"
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////data/vnd.db}
+      - SERVICE_NAME=vnd-collector
+      - SERVICE_C_URL=http://vnd-analyzer:8003
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITLAB_TOKEN=${GITLAB_TOKEN:-}
+      - GITLAB_URL=${GITLAB_URL:-https://gitlab.com}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - SECRET_KEY=${SECRET_KEY}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - COLLECTOR_POLL_INTERVAL_MINUTES=${COLLECTOR_POLL_INTERVAL_MINUTES:-60}
+    volumes:
+      - vnd-db-data:/data
+      - vnd-repos:/tmp/repos
+    networks:
+      - vnd-internal
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8001/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # ============================================================
+  # Service B: NVD 취약점 수집 서비스
+  # ============================================================
+  vnd-nvd-sync:
+    build:
+      context: .
+      dockerfile: service-b-nvd-sync/Dockerfile
+    container_name: vnd-nvd-sync
+    ports:
+      - "${SERVICE_B_PORT:-8002}:8002"
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////data/vnd.db}
+      - SERVICE_NAME=vnd-nvd-sync
+      - SERVICE_C_URL=http://vnd-analyzer:8003
+      - NVD_API_KEY=${NVD_API_KEY:-}
+      - NVD_SYNC_HOUR=${NVD_SYNC_HOUR:-2}
+      - NVD_SYNC_MINUTE=${NVD_SYNC_MINUTE:-0}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - vnd-db-data:/data
+    networks:
+      - vnd-internal
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8002/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # ============================================================
+  # Service C: 취약점 도출 서비스
+  # ============================================================
+  vnd-analyzer:
+    build:
+      context: .
+      dockerfile: service-c-analyzer/Dockerfile
+    container_name: vnd-analyzer
+    ports:
+      - "${SERVICE_C_PORT:-8003}:8003"
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////data/vnd.db}
+      - SERVICE_NAME=vnd-analyzer
+      - SERVICE_D_URL=http://vnd-llm-agent:8004
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - vnd-db-data:/data
+    networks:
+      - vnd-internal
+    depends_on:
+      - vnd-collector
+      - vnd-nvd-sync
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8003/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # ============================================================
+  # Service D: LLM Agent 연동 서비스
+  # ============================================================
+  vnd-llm-agent:
+    build:
+      context: .
+      dockerfile: service-d-llm-agent/Dockerfile
+    container_name: vnd-llm-agent
+    ports:
+      - "${SERVICE_D_PORT:-8004}:8004"
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////data/vnd.db}
+      - SERVICE_NAME=vnd-llm-agent
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-haiku-20241022}
+      - DEFAULT_LLM_PROVIDER=${DEFAULT_LLM_PROVIDER:-openai}
+      - LLM_CACHE_TTL_SECONDS=${LLM_CACHE_TTL_SECONDS:-604800}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - vnd-db-data:/data
+    networks:
+      - vnd-internal
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8004/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # ============================================================
+  # Service E Backend: 관리자 API
+  # ============================================================
+  vnd-admin-api:
+    build:
+      context: .
+      dockerfile: service-e-admin/backend/Dockerfile
+    container_name: vnd-admin-api
+    ports:
+      - "${SERVICE_E_API_PORT:-8080}:8080"
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////data/vnd.db}
+      - SERVICE_NAME=vnd-admin-api
+      - SERVICE_A_URL=http://vnd-collector:8001
+      - SERVICE_B_URL=http://vnd-nvd-sync:8002
+      - SERVICE_C_URL=http://vnd-analyzer:8003
+      - SERVICE_D_URL=http://vnd-llm-agent:8004
+      - SECRET_KEY=${SECRET_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - JWT_ALGORITHM=${JWT_ALGORITHM:-HS256}
+      - JWT_EXPIRE_MINUTES=${JWT_EXPIRE_MINUTES:-480}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin1234!}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - vnd-db-data:/data
+    networks:
+      - vnd-internal
+    depends_on:
+      - vnd-collector
+      - vnd-nvd-sync
+      - vnd-analyzer
+      - vnd-llm-agent
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # ============================================================
+  # Service E Frontend: 관리자 React UI
+  # ============================================================
+  vnd-admin-ui:
+    build:
+      context: .
+      dockerfile: service-e-admin/frontend/Dockerfile
+    container_name: vnd-admin-ui
+    ports:
+      - "${SERVICE_E_UI_PORT:-3000}:80"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:${SERVICE_E_API_PORT:-8080}
+    networks:
+      - vnd-internal
+    depends_on:
+      - vnd-admin-api
+    restart: unless-stopped
+
+# ============================================================
+# 볼륨 정의
+# ============================================================
+volumes:
+  vnd-db-data:
+    driver: local
+    name: vnd-db-data
+  vnd-repos:
+    driver: local
+    name: vnd-repos
+
+# ============================================================
+# 네트워크 정의
+# ============================================================
+networks:
+  vnd-internal:
+    driver: bridge
+    name: vnd-internal
