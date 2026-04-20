@@ -1,54 +1,56 @@
-"""
-공통 SQLAlchemy Base 모델 및 DB 연결 설정
-모든 서비스에서 공유하는 DB 모델 기반 클래스
-"""
+"""데이터베이스 연결 및 세션 관리"""
 from datetime import datetime
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
-from sqlalchemy import Column, Integer, DateTime, String
-import os
+from sqlalchemy import Column, DateTime, create_engine
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import declarative_base
 
+from common.config import settings
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///d:/develop/workspace/devspace/vnd-chechk/data/vnd.db")
-
-# SQLite 전용: WAL 모드 및 외래키 활성화
-def _set_sqlite_pragma(dbapi_conn, connection_record):
-    cursor = dbapi_conn.cursor()
-    cursor.execute("PRAGMA journal_mode=WAL")
-    cursor.execute("PRAGMA foreign_keys=ON")
-    cursor.close()
-
-
-def create_db_engine(database_url: str = DATABASE_URL):
-    """DB 엔진 생성 (SQLite/PostgreSQL 자동 감지)"""
-    if database_url.startswith("sqlite"):
-        # SQLite: 데이터 디렉토리 생성
-        db_path = database_url.replace("sqlite:///", "")
-        os.makedirs(os.path.dirname(db_path) if os.path.dirname(db_path) else ".", exist_ok=True)
-        engine = create_engine(
-            database_url,
-            connect_args={"check_same_thread": False},
-            echo=os.getenv("LOG_LEVEL", "INFO") == "DEBUG",
-        )
-        event.listen(engine, "connect", _set_sqlite_pragma)
-    else:
-        # PostgreSQL
-        engine = create_engine(
-            database_url,
-            pool_size=10,
-            max_overflow=20,
-            echo=os.getenv("LOG_LEVEL", "INFO") == "DEBUG",
-        )
-    return engine
-
-
-class Base(DeclarativeBase):
-    """모든 모델의 기반 클래스"""
-    __allow_unmapped__ = True  # SQLAlchemy 2.0: 레거시 Column() 스타일 어노테이션 허용
+# Base 모델 (모든 ORM 모델이 상속)
+Base = declarative_base()
 
 
 class TimestampMixin:
-    """생성/수정 시간 자동 관리 Mixin"""
-    # 타입 어노테이션 없이 Column만 정의 (SQLAlchemy 2.0 호환)
+    """타임스탐프 자동 추가 믹스인"""
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+def get_database_url() -> str:
+    """데이터베이스 URL 반환"""
+    if "sqlite" in settings.database_url:
+        # SQLite는 aiosqlite 드라이버 사용 (비동기 지원)
+        return settings.database_url.replace("sqlite:///", "sqlite+aiosqlite:///")
+    else:
+        # PostgreSQL 등은 asyncpg 비동기 드라이버 사용
+        return settings.database_url.replace("postgresql://", "postgresql+asyncpg://")
+
+
+# 비동기 엔진 (프로덕션 권장)
+async_engine = create_async_engine(
+    get_database_url(),
+    echo=settings.debug,
+    future=True,
+)
+
+# 비동기 세션 팩토리
+AsyncSessionLocal = async_sessionmaker(
+    async_engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+)
+
+
+async def get_db_session() -> AsyncSession:
+    """의존성 주입용 DB 세션"""
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+        finally:
+            await session.close()
+
+
+async def init_db() -> None:
+    """데이터베이스 테이블 생성"""
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
